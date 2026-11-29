@@ -1,10 +1,7 @@
 
 package com.matchingengine.engine;
 
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.TreeMap;
+import java.util.*;
 
 final class OrderBook {
 
@@ -134,4 +131,66 @@ final class OrderBook {
     boolean isEmpty() {
         return restingById.isEmpty();
     }
+
+
+    BookSnapshot snapshot(String symbol, int depth) {
+
+        if (symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Symbol cannot be blank"
+            );
+        }
+
+        if (depth <= 0) {
+            throw new IllegalArgumentException(
+                    "Snapshot depth must be positive"
+            );
+        }
+
+        List<BookLevel> bidLevels = new ArrayList<>();
+        List<BookLevel> askLevels = new ArrayList<>();
+
+        // Collect BUY price levels
+        for (var entry : bids.entrySet()) {
+
+            if (bidLevels.size() >= depth) {
+                break;
+            }
+
+            PriceLevel level = entry.getValue();
+
+            bidLevels.add(
+                    new BookLevel(
+                            entry.getKey(),
+                            level.totalQuantity(),
+                            level.orderCount()
+                    )
+            );
+        }
+
+        // Collect SELL price levels
+        for (var entry : asks.entrySet()) {
+
+            if (askLevels.size() >= depth) {
+                break;
+            }
+
+            PriceLevel level = entry.getValue();
+
+            askLevels.add(
+                    new BookLevel(
+                            entry.getKey(),
+                            level.totalQuantity(),
+                            level.orderCount()
+                    )
+            );
+        }
+
+        return new BookSnapshot(
+                symbol,
+                bidLevels,
+                askLevels
+        );
+    }
+
 }

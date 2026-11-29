@@ -209,4 +209,8 @@ public final class MatchingEngine {
     public String getSymbol() {
         return symbol;
     }
+
+    public BookSnapshot snapshot(int depth){
+            return orderBook.snapshot(symbol,depth);
+    }
 }
