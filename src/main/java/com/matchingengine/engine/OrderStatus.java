@@ -1,12 +1,14 @@
+
 package com.matchingengine.engine;
 
 public enum OrderStatus {
+
     NEW,
-    PARTIALLY_FAILED,
+    PARTIALLY_FILLED,
     FILLED,
     CANCELLED;
 
-    public boolean isActive(){
-        return this == NEW || this == PARTIALLY_FAILED;
+    public boolean isActive() {
+        return this == NEW || this == PARTIALLY_FILLED;
     }
 }
