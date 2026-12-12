@@ -12,6 +12,7 @@ import com.matchingengine.engine.Order;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -55,5 +56,23 @@ public class OrderService {
         }
 
         return BookSnapshotResponse.from(snapshot);
+    }
+
+    public Optional<Order> cancelOrder(String symbol,String orderId){
+
+        if (symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("Symbol cannot be blank");
+        }
+
+        if (orderId == null || orderId.isBlank()) {
+            throw new IllegalArgumentException("Order ID cannot be blank");
+        }
+        MatchingEngine engine = engines.get(symbol);
+        if (engine==null)
+            return Optional.empty();
+
+        synchronized (engine) {
+            return engine.cancel(orderId);
+        }
     }
 }
