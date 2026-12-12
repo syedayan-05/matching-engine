@@ -30,4 +30,11 @@ public class OrderController {
         BookSnapshotResponse response = service.getOrderBook(symbol,depth);
         return ResponseEntity.ok(response);
     }
+
+    @DeleteMapping("/{symbol}/{orderId}")
+    public ResponseEntity<Order> cancelOrder(@PathVariable String symbol,@PathVariable String orderId){
+        return service.cancelOrder(symbol, orderId)
+                .map(ResponseEntity::ok)
+                .orElseGet(()->ResponseEntity.notFound().build())       ;
+    }
 }
