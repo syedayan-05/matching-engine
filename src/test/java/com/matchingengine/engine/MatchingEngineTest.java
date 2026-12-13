@@ -96,9 +96,20 @@ class MatchingEngineTest {
 
         MatchResult result = engine.submit(marketBuy);
 
-        assertEquals(OrderStatus.CANCELLED, result.status());
+        assertEquals(OrderStatus.PARTIALLY_FILLED_CANCELLED, result.status());
         assertEquals(2, result.filledQuantity());
         assertEquals(3, result.remainingQuantity());
+        assertEquals(0, engine.restingOrderCount());
+    }
+
+    @Test
+    void shouldCancelMarketOrderWhenNothingCanBeFilled(){
+        MatchingEngine engine = new MatchingEngine("RELIANCE");
+        Order marketBuy = Order.market("BUY-EMPTY","RELIANCE",Side.BUY,5);
+        MatchResult result = engine.submit(marketBuy);
+        assertEquals(OrderStatus.CANCELLED,result.status());
+        assertEquals(0, result.filledQuantity());
+        assertEquals(5, result.remainingQuantity());
         assertEquals(0, engine.restingOrderCount());
     }
 
