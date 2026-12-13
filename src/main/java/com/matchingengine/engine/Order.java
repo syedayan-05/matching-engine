@@ -144,7 +144,10 @@ public final class Order {
             );
         }
 
-        status = OrderStatus.CANCELLED;
+        if (getFilledQuantity()>0)
+            status=OrderStatus.PARTIALLY_FILLED_CANCELLED;
+        else
+            status = OrderStatus.CANCELLED;
     }
 
     // Assign time-priority sequence
