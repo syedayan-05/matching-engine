@@ -10,20 +10,27 @@ import com.matchingengine.engine.MatchResult;
 import com.matchingengine.engine.MatchingEngine;
 import com.matchingengine.engine.Order;
 import com.matchingengine.engine.Trade;
+
 import com.matchingengine.pertsistence.OrderEntity;
+import com.matchingengine.pertsistence.OutboxEventEntity;
 import com.matchingengine.pertsistence.TradeEntity;
 import com.matchingengine.pertsistence.repository.OrderRepository;
+import com.matchingengine.pertsistence.repository.OutboxEventRepository;
 import com.matchingengine.pertsistence.repository.TradeRepository;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 @Service
 public class OrderService {
@@ -31,15 +38,25 @@ public class OrderService {
     private final ConcurrentMap<String, MatchingEngine> engines =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentMap<String, ReentrantLock> engineLocks =
+            new ConcurrentHashMap<>();
+
     private final OrderRepository orderRepository;
     private final TradeRepository tradeRepository;
+    private final ObjectMapper objectMapper;
+    private final OutboxEventRepository outboxEventRepository;
 
     public OrderService(
             OrderRepository orderRepository,
-            TradeRepository tradeRepository
+            TradeRepository tradeRepository,
+            ObjectMapper objectMapper,
+            OutboxEventRepository outboxEventRepository
+
     ) {
         this.orderRepository = orderRepository;
         this.tradeRepository = tradeRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.objectMapper=objectMapper;
     }
 
     @Transactional
@@ -58,81 +75,98 @@ public class OrderService {
                 MatchingEngine::new
         );
 
-        synchronized (engine) {
+        return executeWrite(
+                order.getSymbol(),
+                engine,
+                order,
+                () -> {
 
-            // Prevent duplicate persisted order IDs
-            if (orderRepository.existsBySymbolAndOrderId(
-                    order.getSymbol(),
-                    order.getOrderId()
-            )) {
-                throw new IllegalArgumentException(
-                        "Duplicate order ID: " + order.getOrderId()
-                );
-            }
-
-            // Execute matching
-            MatchResult result = engine.submit(order);
-
-            // Save incoming order in its final state
-            OrderEntity incomingEntity = OrderEntity.from(order);
-
-            orderRepository.save(incomingEntity);
-
-            // Calculate fills for previously resting orders
-            Map<String, Long> restingOrderFills = new HashMap<>();
-
-            for (Trade trade : result.trades()) {
-
-                if (!trade.buyOrderId().equals(order.getOrderId())) {
-                    restingOrderFills.merge(
-                            trade.buyOrderId(),
-                            trade.quantity(),
-                            Math::addExact
-                    );
-                }
-
-                if (!trade.sellOrderId().equals(order.getOrderId())) {
-                    restingOrderFills.merge(
-                            trade.sellOrderId(),
-                            trade.quantity(),
-                            Math::addExact
-                    );
-                }
-            }
-
-            // Update previously resting orders
-            for (Map.Entry<String, Long> entry
-                    : restingOrderFills.entrySet()) {
-
-                OrderEntity restingEntity =
-                        orderRepository.findBySymbolAndOrderId(
-                                order.getSymbol(),
-                                entry.getKey()
-                        ).orElseThrow(() ->
-                                new IllegalStateException(
-                                        "Persisted resting order not found: "
-                                                + entry.getKey()
-                                )
+                    if (orderRepository.existsBySymbolAndOrderId(
+                            order.getSymbol(),
+                            order.getOrderId()
+                    )) {
+                        throw new IllegalArgumentException(
+                                "Duplicate order ID: " + order.getOrderId()
                         );
+                    }
 
-                restingEntity.applyFill(entry.getValue());
+                    MatchResult result = engine.submit(order);
 
-                orderRepository.save(restingEntity);
-            }
+                    OrderEntity incomingEntity = OrderEntity.from(order);
+                    orderRepository.save(incomingEntity);
 
-            // Persist executed trades
-            if (!result.trades().isEmpty()) {
+                    saveOutboxEvent("ORDER",order.getOrderId(),"ORDER-SUBMITTED",Map.of(
+                            "orderId", order.getOrderId(),
+                            "symbol", order.getSymbol(),
+                            "side", order.getSide(),
+                            "type", order.getType(),
+                            "priceTicks", order.getPriceTicks(),
+                            "quantity", order.getOriginalQuantity()
+                    ));
 
-                var tradeEntities = result.trades()
-                        .stream()
-                        .map(TradeEntity::from)
-                        .toList();
+                    Map<String, Long> restingOrderFills =
+                            new HashMap<>();
 
-                tradeRepository.saveAll(tradeEntities);
-            }
+                    for (Trade trade : result.trades()) {
 
-            return OrderResponse.from(result);
-        }
+                        if (!trade.buyOrderId().equals(order.getOrderId())) {
+                            restingOrderFills.merge(
+                                    trade.buyOrderId(),
+                                    trade.quantity(),
+                                    Math::addExact
+                            );
+                        }
+
+                        if (!trade.sellOrderId().equals(order.getOrderId())) {
+                            restingOrderFills.merge(
+                                    trade.sellOrderId(),
+                                    trade.quantity(),
+                                    Math::addExact
+                            );
+                        }
+                    }
+
+                    for (Map.Entry<String, Long> entry
+                            : restingOrderFills.entrySet()) {
+
+                        OrderEntity restingEntity =
+                                orderRepository.findBySymbolAndOrderId(
+                                        order.getSymbol(),
+                                        entry.getKey()
+                                ).orElseThrow(() ->
+                                        new IllegalStateException(
+                                                "Persisted resting order not found: "
+                                                        + entry.getKey()
+                                        )
+                                );
+
+                        restingEntity.applyFill(entry.getValue());
+
+                        orderRepository.save(restingEntity);
+                    }
+
+                    if (!result.trades().isEmpty()) {
+
+                        var tradeEntities = result.trades()
+                                .stream()
+                                .map(TradeEntity::from)
+                                .toList();
+
+                        tradeRepository.saveAll(tradeEntities);
+
+                        for (Trade trade : result.trades()) {
+                            saveOutboxEvent(
+                                    "TRADE",
+                                    String.valueOf(trade.sequence()),
+                                    "TRADE_EXECUTED",
+                                    trade
+                            );
+                        }
+                    }
+
+                    return OrderResponse.from(result);
+                }
+        );
     }
 
     public BookSnapshotResponse getOrderBook(
@@ -157,13 +191,16 @@ public class OrderService {
                 MatchingEngine::new
         );
 
-        BookSnapshot snapshot;
+        ReentrantLock lock = getLock(symbol);
 
-        synchronized (engine) {
-            snapshot = engine.snapshot(depth);
+        lock.lock();
+
+        try {
+            BookSnapshot snapshot = engine.snapshot(depth);
+            return BookSnapshotResponse.from(snapshot);
+        } finally {
+            lock.unlock();
         }
-
-        return BookSnapshotResponse.from(snapshot);
     }
 
     @Transactional
@@ -190,30 +227,116 @@ public class OrderService {
             return Optional.empty();
         }
 
-        synchronized (engine) {
+        return executeWrite(
+                symbol,
+                engine,
+                null,
+                () -> {
 
-            Optional<Order> cancelled =
-                    engine.cancel(orderId);
+                    Optional<Order> cancelled =
+                            engine.cancel(orderId);
 
-            if (cancelled.isEmpty()) {
-                return Optional.empty();
-            }
+                    if (cancelled.isEmpty()) {
+                        return Optional.empty();
+                    }
 
-            OrderEntity entity =
-                    orderRepository.findBySymbolAndOrderId(
-                            symbol,
-                            orderId
-                    ).orElseThrow(() ->
-                            new IllegalStateException(
-                                    "Order not found in database: " + orderId
+                    OrderEntity entity =
+                            orderRepository.findBySymbolAndOrderId(
+                                    symbol,
+                                    orderId
+                            ).orElseThrow(() ->
+                                    new IllegalStateException(
+                                            "Order not found in database: "
+                                                    + orderId
+                                    )
+                            );
+
+                    entity.setStatus(cancelled.get().getStatus());
+
+                    orderRepository.save(entity);
+
+                    saveOutboxEvent(
+                            "ORDER",
+                            orderId,
+                            "ORDER_CANCELLED",
+                            Map.of(
+                                    "orderId", orderId,
+                                    "symbol", symbol,
+                                    "status", cancelled.get().getStatus()
                             )
                     );
 
-            entity.setStatus(cancelled.get().getStatus());
+                    return cancelled;
+                }
+        );
+    }
 
-            orderRepository.save(entity);
+    private <T> T executeWrite(
+            String symbol,
+            MatchingEngine engine,
+            Order additionalOrder,
+            Supplier<T> action
+    ) {
 
-            return cancelled;
+        ReentrantLock lock = getLock(symbol);
+
+        lock.lock();
+
+        MatchingEngine.StateSnapshot snapshot =
+                engine.snapshotState(additionalOrder);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+
+                        @Override
+                        public void afterCompletion(int status) {
+
+                            try {
+                                if (status != STATUS_COMMITTED) {
+                                    engine.restoreState(snapshot);
+                                }
+                            } finally {
+                                lock.unlock();
+                            }
+                        }
+                    }
+            );
+
+            return action.get();
         }
+
+        // Fallback for direct calls without Spring transaction proxy.
+        try {
+            return action.get();
+
+        } catch (RuntimeException | Error exception) {
+
+            engine.restoreState(snapshot);
+
+            throw exception;
+
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void saveOutboxEvent(String aggregateType,String aggregateId,String eventType,Object payload){
+        try {
+            String json = objectMapper.writeValueAsString(payload);
+            OutboxEventEntity eventEntity=OutboxEventEntity.create(aggregateType,aggregateId,eventType,json);
+            outboxEventRepository.save(eventEntity);
+        }catch (Exception e){
+            throw new IllegalStateException("Failed to create outbox event",e);
+        }
+    }
+
+    private ReentrantLock getLock(String symbol) {
+
+        return engineLocks.computeIfAbsent(
+                symbol,
+                ignored -> new ReentrantLock()
+        );
     }
 }

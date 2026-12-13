@@ -133,6 +133,29 @@ final class OrderBook {
     }
 
 
+    List<Order> ordersInPriorityOrder(){
+        List<Order> orders = new ArrayList<>();
+        // BUY orders: highest price first, FIFO within each level
+        for (PriceLevel level : bids.values()){
+            orders.addAll(level.orderSnapshot());
+        }
+        for (PriceLevel level : bids.values()){
+            orders.addAll(level.orderSnapshot());
+        }
+        return List.copyOf(orders);
+    }
+
+    void restore(List<Order> orders) {
+
+        bids.clear();
+        asks.clear();
+        restingById.clear();
+
+        for (Order order : orders) {
+            add(order);
+        }
+    }
+
     BookSnapshot snapshot(String symbol, int depth) {
 
         if (symbol == null || symbol.isBlank()) {

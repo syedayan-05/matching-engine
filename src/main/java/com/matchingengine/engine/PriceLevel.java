@@ -1,6 +1,7 @@
 package com.matchingengine.engine;
 
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Objects;
 
 final class PriceLevel {
@@ -45,4 +46,7 @@ final class PriceLevel {
         return total;
     }
 
+    List<Order> orderSnapshot(){
+        return List.copyOf(orders);
+    }
 }

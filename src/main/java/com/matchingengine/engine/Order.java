@@ -199,6 +199,21 @@ public final class Order {
         return sequence;
     }
 
+    //Restore mutable state during engine rollback
+    void restoreState(long remainingQuantity,OrderStatus status,long sequence){
+        if (remainingQuantity<0 || remainingQuantity>originalQuantity) {
+            throw new IllegalArgumentException("Invalid Remaining Quantity");
+        }
+
+        if (status==null||sequence<0){
+            throw new IllegalArgumentException("Invalid order state");
+
+        }
+        this.remainingQuantity=remainingQuantity;
+        this.status=status;
+        this.sequence=sequence;
+    }
+
     // Derived values
     public long getFilledQuantity() {
         return originalQuantity - remainingQuantity;
@@ -222,4 +237,5 @@ public final class Order {
                 ", sequence=" + sequence +
                 '}';
     }
+
 }

@@ -8,6 +8,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class MatchingEngine {
 
@@ -20,6 +22,98 @@ public final class MatchingEngine {
 
     private long nextOrderSequence = 0;
     private long nextTradeSequence = 0;
+
+    private record OrderState(
+            long remainingQuantity,
+            OrderStatus status,
+            long sequence
+    ) {}
+
+    public static final class StateSnapshot {
+
+        private final List<Order> restingOrders;
+        private final Map<Order, OrderState> orderStates;
+        private final Set<String> acceptedOrderIds;
+        private final long nextOrderSequence;
+        private final long nextTradeSequence;
+
+        private StateSnapshot(
+                List<Order> restingOrders,
+                Map<Order, OrderState> orderStates,
+                Set<String> acceptedOrderIds,
+                long nextOrderSequence,
+                long nextTradeSequence
+        ) {
+            this.restingOrders = restingOrders;
+            this.orderStates = orderStates;
+            this.acceptedOrderIds = acceptedOrderIds;
+            this.nextOrderSequence = nextOrderSequence;
+            this.nextTradeSequence = nextTradeSequence;
+        }
+    }
+
+    public StateSnapshot snapshotState(Order additionalOrder) {
+
+        List<Order> restingOrders =
+                orderBook.ordersInPriorityOrder();
+
+        Map<Order, OrderState> states = new HashMap<>();
+
+        for (Order order : restingOrders) {
+            states.put(
+                    order,
+                    new OrderState(
+                            order.getRemainingQuantity(),
+                            order.getStatus(),
+                            order.getSequence()
+                    )
+            );
+        }
+
+        // Also capture the incoming order before submission
+        if (additionalOrder != null) {
+            states.put(
+                    additionalOrder,
+                    new OrderState(
+                            additionalOrder.getRemainingQuantity(),
+                            additionalOrder.getStatus(),
+                            additionalOrder.getSequence()
+                    )
+            );
+        }
+
+        return new StateSnapshot(
+                restingOrders,
+                states,
+                Set.copyOf(acceptedOrderIds),
+                nextOrderSequence,
+                nextTradeSequence
+        );
+    }
+
+    public void restoreState(StateSnapshot snapshot) {
+
+        Objects.requireNonNull(snapshot, "Snapshot cannot be null");
+
+        // Restore mutable state of every captured order
+        snapshot.orderStates.forEach((order, state) ->
+                order.restoreState(
+                        state.remainingQuantity(),
+                        state.status(),
+                        state.sequence()
+                )
+        );
+
+        // Rebuild the original order book
+        orderBook.restore(snapshot.restingOrders);
+
+        // Restore accepted IDs and sequence counters
+        acceptedOrderIds.clear();
+        acceptedOrderIds.addAll(snapshot.acceptedOrderIds);
+
+        nextOrderSequence = snapshot.nextOrderSequence;
+        nextTradeSequence = snapshot.nextTradeSequence;
+    }
 
     public MatchingEngine(String symbol) {
 

@@ -3,10 +3,7 @@ package com.matchingengine.service;
 
 import com.matchingengine.api.dto.OrderRequest;
 import com.matchingengine.api.dto.OrderResponse;
-import com.matchingengine.engine.Order;
-import com.matchingengine.engine.OrderStatus;
-import com.matchingengine.engine.OrderType;
-import com.matchingengine.engine.Side;
+import com.matchingengine.engine.*;
 import com.matchingengine.pertsistence.OrderEntity;
 import com.matchingengine.pertsistence.repository.OrderRepository;
 import com.matchingengine.pertsistence.repository.TradeRepository;
@@ -25,6 +22,7 @@ class OrderServiceTest {
     private OrderRepository orderRepository;
     private TradeRepository tradeRepository;
     private OrderService orderService;
+    private BookSnapshot bookSnapshot;
 
     @BeforeEach
     void setUp() {
@@ -181,5 +179,38 @@ class OrderServiceTest {
         assertEquals(1, response.bids().size());
         assertEquals(100, response.bids().get(0).priceTicks());
         assertEquals(10, response.bids().get(0).totalQuantity());
+    }
+
+
+    @Test
+    void shouldRestoreInMemoryStateAfterDatabaseSaveFailure() {
+
+        OrderRequest request = new OrderRequest(
+                "BUY-FAIL-1",
+                "RELIANCE",
+                Side.BUY,
+                OrderType.LIMIT,
+                100L,
+                10
+        );
+
+        when(orderRepository.existsBySymbolAndOrderId(
+                "RELIANCE",
+                "BUY-FAIL-1"
+        )).thenReturn(false);
+
+        when(orderRepository.save(any(OrderEntity.class)))
+                .thenThrow(new RuntimeException("Simulated database failure"));
+
+        assertThrows(
+                RuntimeException.class,
+                () -> orderService.submitOrder(request)
+        );
+
+        var book = orderService.getOrderBook("RELIANCE", 5);
+
+        assertEquals("RELIANCE", book.symbol());
+        assertTrue(book.bids().isEmpty());
+        assertTrue(book.asks().isEmpty());
     }
 }
