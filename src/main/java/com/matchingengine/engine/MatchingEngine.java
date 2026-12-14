@@ -115,7 +115,12 @@ public final class MatchingEngine {
         nextTradeSequence = snapshot.nextTradeSequence;
     }
 
+
     public MatchingEngine(String symbol) {
+        this(symbol, 0L);
+    }
+
+    public MatchingEngine(String symbol, long initialTradeSequence) {
 
         if (symbol == null || symbol.isBlank()) {
             throw new IllegalArgumentException(
@@ -123,8 +128,16 @@ public final class MatchingEngine {
             );
         }
 
+        if (initialTradeSequence < 0) {
+            throw new IllegalArgumentException(
+                    "Initial trade sequence cannot be negative"
+            );
+        }
+
         this.symbol = symbol;
+        this.nextTradeSequence = initialTradeSequence;
     }
+
 
     // Submit a new order and execute matching
     public MatchResult submit(Order order) {

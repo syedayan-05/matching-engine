@@ -70,10 +70,7 @@ public class OrderService {
 
         Order order = request.toOrder();
 
-        MatchingEngine engine = engines.computeIfAbsent(
-                order.getSymbol(),
-                MatchingEngine::new
-        );
+        MatchingEngine engine = getOrCreateEngine(order.getSymbol());
 
         return executeWrite(
                 order.getSymbol(),
@@ -186,10 +183,7 @@ public class OrderService {
             );
         }
 
-        MatchingEngine engine = engines.computeIfAbsent(
-                symbol,
-                MatchingEngine::new
-        );
+        MatchingEngine engine = getOrCreateEngine(symbol);
 
         ReentrantLock lock = getLock(symbol);
 
@@ -330,6 +324,14 @@ public class OrderService {
         }catch (Exception e){
             throw new IllegalStateException("Failed to create outbox event",e);
         }
+    }
+
+    private MatchingEngine getOrCreateEngine(String symbol){
+        return engines.computeIfAbsent(symbol,key->{
+            long lastTradeSequence = tradeRepository.findMaxTradeSequenceBySymbol(key);
+
+            return new MatchingEngine(key,lastTradeSequence);
+        });
     }
 
     private ReentrantLock getLock(String symbol) {
