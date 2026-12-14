@@ -5,25 +5,19 @@ import java.util.*;
 
 final class OrderBook {
 
-    // BUY: highest price first
     private final TreeMap<Long, PriceLevel> bids =
             new TreeMap<>(Comparator.reverseOrder());
 
-    // SELL: lowest price first
     private final TreeMap<Long, PriceLevel> asks =
             new TreeMap<>();
 
-    // Fast lookup of resting orders by ID
     private final Map<String, Order> restingById =
             new HashMap<>();
 
-    // Add a resting LIMIT order to the order book
     void add(Order order) {
 
         if (order == null) {
-            throw new IllegalArgumentException(
-                    "Order cannot be null"
-            );
+            throw new IllegalArgumentException("Order cannot be null");
         }
 
         if (order.getType() != OrderType.LIMIT) {
@@ -60,10 +54,10 @@ final class OrderBook {
         );
 
         level.addLast(order);
+
         restingById.put(order.getOrderId(), order);
     }
 
-    // Remove a specific resting order
     boolean remove(Order order) {
 
         if (order == null) {
@@ -90,7 +84,6 @@ final class OrderBook {
 
         restingById.remove(order.getOrderId());
 
-        // Remove empty price levels
         if (level.isEmpty()) {
             sideBook.remove(order.getPriceTicks());
         }
@@ -98,7 +91,6 @@ final class OrderBook {
         return true;
     }
 
-    // Get the best BUY order
     Order bestBidOrder() {
 
         if (bids.isEmpty()) {
@@ -108,7 +100,6 @@ final class OrderBook {
         return bids.firstEntry().getValue().peekFirst();
     }
 
-    // Get the best SELL order
     Order bestAskOrder() {
 
         if (asks.isEmpty()) {
@@ -118,12 +109,10 @@ final class OrderBook {
         return asks.firstEntry().getValue().peekFirst();
     }
 
-    // Find a resting order using its ID
     Order getRestingOrder(String orderId) {
         return restingById.get(orderId);
     }
 
-    // Total number of resting orders
     int restingOrderCount() {
         return restingById.size();
     }
@@ -132,16 +121,20 @@ final class OrderBook {
         return restingById.isEmpty();
     }
 
+    List<Order> ordersInPriorityOrder() {
 
-    List<Order> ordersInPriorityOrder(){
         List<Order> orders = new ArrayList<>();
-        // BUY orders: highest price first, FIFO within each level
-        for (PriceLevel level : bids.values()){
+
+        // BUY: highest price first.
+        for (PriceLevel level : bids.values()) {
             orders.addAll(level.orderSnapshot());
         }
-        for (PriceLevel level : bids.values()){
+
+        // SELL: lowest price first.
+        for (PriceLevel level : asks.values()) {
             orders.addAll(level.orderSnapshot());
         }
+
         return List.copyOf(orders);
     }
 
@@ -159,9 +152,7 @@ final class OrderBook {
     BookSnapshot snapshot(String symbol, int depth) {
 
         if (symbol == null || symbol.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Symbol cannot be blank"
-            );
+            throw new IllegalArgumentException("Symbol cannot be blank");
         }
 
         if (depth <= 0) {
@@ -173,7 +164,6 @@ final class OrderBook {
         List<BookLevel> bidLevels = new ArrayList<>();
         List<BookLevel> askLevels = new ArrayList<>();
 
-        // Collect BUY price levels
         for (var entry : bids.entrySet()) {
 
             if (bidLevels.size() >= depth) {
@@ -191,7 +181,6 @@ final class OrderBook {
             );
         }
 
-        // Collect SELL price levels
         for (var entry : asks.entrySet()) {
 
             if (askLevels.size() >= depth) {
@@ -209,11 +198,6 @@ final class OrderBook {
             );
         }
 
-        return new BookSnapshot(
-                symbol,
-                bidLevels,
-                askLevels
-        );
+        return new BookSnapshot(symbol, bidLevels, askLevels);
     }
-
 }

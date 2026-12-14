@@ -17,7 +17,6 @@ public final class MatchingEngine {
 
     private final OrderBook orderBook = new OrderBook();
 
-    // Prevent reuse of an order ID, even after completion
     private final Set<String> acceptedOrderIds = new HashSet<>();
 
     private long nextOrderSequence = 0;
@@ -70,7 +69,6 @@ public final class MatchingEngine {
             );
         }
 
-        // Also capture the incoming order before submission
         if (additionalOrder != null) {
             states.put(
                     additionalOrder,
@@ -95,7 +93,6 @@ public final class MatchingEngine {
 
         Objects.requireNonNull(snapshot, "Snapshot cannot be null");
 
-        // Restore mutable state of every captured order
         snapshot.orderStates.forEach((order, state) ->
                 order.restoreState(
                         state.remainingQuantity(),
@@ -104,10 +101,8 @@ public final class MatchingEngine {
                 )
         );
 
-        // Rebuild the original order book
         orderBook.restore(snapshot.restingOrders);
 
-        // Restore accepted IDs and sequence counters
         acceptedOrderIds.clear();
         acceptedOrderIds.addAll(snapshot.acceptedOrderIds);
 
@@ -115,31 +110,105 @@ public final class MatchingEngine {
         nextTradeSequence = snapshot.nextTradeSequence;
     }
 
-
     public MatchingEngine(String symbol) {
         this(symbol, 0L);
     }
 
     public MatchingEngine(String symbol, long initialTradeSequence) {
-
-        if (symbol == null || symbol.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Symbol cannot be blank"
-            );
-        }
-
-        if (initialTradeSequence < 0) {
-            throw new IllegalArgumentException(
-                    "Initial trade sequence cannot be negative"
-            );
-        }
-
-        this.symbol = symbol;
-        this.nextTradeSequence = initialTradeSequence;
+        this(symbol, 0L, initialTradeSequence, List.of(), Set.of());
     }
 
+    // Constructor used during database recovery.
+    public MatchingEngine(
+            String symbol,
+            long initialOrderSequence,
+            long initialTradeSequence,
+            List<Order> restoredRestingOrders,
+            Set<String> restoredAcceptedOrderIds
+    ) {
 
-    // Submit a new order and execute matching
+        if (symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("Symbol cannot be blank");
+        }
+
+        if (initialOrderSequence < 0 || initialTradeSequence < 0) {
+            throw new IllegalArgumentException(
+                    "Initial sequences cannot be negative"
+            );
+        }
+
+        Objects.requireNonNull(
+                restoredRestingOrders,
+                "Restored orders cannot be null"
+        );
+
+        Objects.requireNonNull(
+                restoredAcceptedOrderIds,
+                "Accepted IDs cannot be null"
+        );
+
+        this.symbol = symbol;
+        this.nextOrderSequence = initialOrderSequence;
+        this.nextTradeSequence = initialTradeSequence;
+
+        for (String orderId : restoredAcceptedOrderIds) {
+            if (orderId == null || orderId.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Persisted order ID cannot be blank"
+                );
+            }
+            acceptedOrderIds.add(orderId);
+        }
+
+        for (Order order : restoredRestingOrders) {
+
+            if (!symbol.equals(order.getSymbol())) {
+                throw new IllegalArgumentException(
+                        "Restored order symbol does not match engine"
+                );
+            }
+
+            if (order.getType() != OrderType.LIMIT
+                    || !order.getStatus().isActive()
+                    || order.getRemainingQuantity() <= 0) {
+                throw new IllegalArgumentException(
+                        "Invalid resting order during recovery"
+                );
+            }
+
+            if (!acceptedOrderIds.contains(order.getOrderId())) {
+                throw new IllegalArgumentException(
+                        "Resting order ID missing from accepted IDs"
+                );
+            }
+
+            this.nextOrderSequence = Math.max(
+                    this.nextOrderSequence,
+                    order.getSequence()
+            );
+        }
+
+        // The repository supplies orders in deterministic priority order.
+        orderBook.restore(restoredRestingOrders);
+
+        validateRecoveredBook();
+    }
+
+    private void validateRecoveredBook() {
+
+        OptionalLong bid = bestBid();
+        OptionalLong ask = bestAsk();
+
+        if (bid.isPresent()
+                && ask.isPresent()
+                && bid.getAsLong() >= ask.getAsLong()) {
+
+            throw new IllegalStateException(
+                    "Recovered order book is crossed for symbol: " + symbol
+            );
+        }
+    }
+
     public MatchResult submit(Order order) {
 
         Objects.requireNonNull(order, "Order cannot be null");
@@ -162,7 +231,6 @@ public final class MatchingEngine {
             );
         }
 
-        // Assign time priority
         nextOrderSequence = Math.incrementExact(nextOrderSequence);
         order.assignSequence(nextOrderSequence);
 
@@ -170,7 +238,6 @@ public final class MatchingEngine {
 
         List<Trade> trades = new ArrayList<>();
 
-        // Match against the opposite side of the book
         while (order.getRemainingQuantity() > 0) {
 
             Order restingOrder = order.getSide() == Side.BUY
@@ -200,11 +267,9 @@ public final class MatchingEngine {
                     ? order.getOrderId()
                     : restingOrder.getOrderId();
 
-            // Update both orders
             order.fill(executionQuantity);
             restingOrder.fill(executionQuantity);
 
-            // Create immutable trade record
             nextTradeSequence = Math.incrementExact(nextTradeSequence);
 
             Trade trade = new Trade(
@@ -218,19 +283,16 @@ public final class MatchingEngine {
 
             trades.add(trade);
 
-            // Remove completely filled resting order
             if (restingOrder.getStatus() == OrderStatus.FILLED) {
                 orderBook.remove(restingOrder);
             }
         }
 
-        // Handle unfilled incoming quantity
         if (order.getRemainingQuantity() > 0) {
 
             if (order.getType() == OrderType.LIMIT) {
                 orderBook.add(order);
             } else {
-                // MARKET orders must never rest in the book
                 order.cancel();
             }
         }
@@ -243,7 +305,6 @@ public final class MatchingEngine {
         );
     }
 
-    // Check whether incoming order can match resting order
     private boolean canMatch(Order incoming, Order resting) {
 
         if (incoming.getType() == OrderType.MARKET) {
@@ -259,7 +320,6 @@ public final class MatchingEngine {
                 <= resting.getPriceTicks();
     }
 
-    // Cancel a resting order
     public Optional<Order> cancel(String orderId) {
 
         if (orderId == null || orderId.isBlank()) {
@@ -289,7 +349,6 @@ public final class MatchingEngine {
         return Optional.of(order);
     }
 
-    // Best BUY price
     public OptionalLong bestBid() {
 
         Order order = orderBook.bestBidOrder();
@@ -299,7 +358,6 @@ public final class MatchingEngine {
                 : OptionalLong.of(order.getPriceTicks());
     }
 
-    // Best SELL price
     public OptionalLong bestAsk() {
 
         Order order = orderBook.bestAskOrder();
@@ -317,7 +375,7 @@ public final class MatchingEngine {
         return symbol;
     }
 
-    public BookSnapshot snapshot(int depth){
-            return orderBook.snapshot(symbol,depth);
+    public BookSnapshot snapshot(int depth) {
+        return orderBook.snapshot(symbol, depth);
     }
 }

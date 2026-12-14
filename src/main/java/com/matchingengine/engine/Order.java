@@ -5,7 +5,6 @@ import java.util.Objects;
 
 public final class Order {
 
-    // Immutable order details
     private final String orderId;
     private final String symbol;
     private final Side side;
@@ -13,12 +12,10 @@ public final class Order {
     private final long priceTicks;
     private final long originalQuantity;
 
-    // Mutable order state
     private long remainingQuantity;
     private OrderStatus status;
     private long sequence;
 
-    // Private constructor: objects are created through factory methods
     private Order(
             String orderId,
             String symbol,
@@ -29,41 +26,26 @@ public final class Order {
     ) {
 
         if (orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Order ID cannot be blank"
-            );
+            throw new IllegalArgumentException("Order ID cannot be blank");
         }
 
         if (symbol == null || symbol.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Symbol cannot be blank"
-            );
+            throw new IllegalArgumentException("Symbol cannot be blank");
         }
 
-        this.side = Objects.requireNonNull(
-                side, "Side cannot be null"
-        );
-
-        this.type = Objects.requireNonNull(
-                type, "Order type cannot be null"
-        );
+        this.side = Objects.requireNonNull(side, "Side cannot be null");
+        this.type = Objects.requireNonNull(type, "Order type cannot be null");
 
         if (quantity <= 0) {
-            throw new IllegalArgumentException(
-                    "Order quantity must be positive"
-            );
+            throw new IllegalArgumentException("Order quantity must be positive");
         }
 
         if (type == OrderType.LIMIT && priceTicks <= 0) {
-            throw new IllegalArgumentException(
-                    "Limit order price must be positive"
-            );
+            throw new IllegalArgumentException("Limit order price must be positive");
         }
 
         if (type == OrderType.MARKET && priceTicks != 0) {
-            throw new IllegalArgumentException(
-                    "Market order price must be zero"
-            );
+            throw new IllegalArgumentException("Market order price must be zero");
         }
 
         this.orderId = orderId;
@@ -76,7 +58,6 @@ public final class Order {
         this.sequence = 0;
     }
 
-    // Factory method for LIMIT orders
     public static Order limit(
             String orderId,
             String symbol,
@@ -85,16 +66,11 @@ public final class Order {
             long quantity
     ) {
         return new Order(
-                orderId,
-                symbol,
-                side,
-                OrderType.LIMIT,
-                priceTicks,
-                quantity
+                orderId, symbol, side,
+                OrderType.LIMIT, priceTicks, quantity
         );
     }
 
-    // Factory method for MARKET orders
     public static Order market(
             String orderId,
             String symbol,
@@ -102,40 +78,80 @@ public final class Order {
             long quantity
     ) {
         return new Order(
-                orderId,
-                symbol,
-                side,
-                OrderType.MARKET,
-                0,
-                quantity
+                orderId, symbol, side,
+                OrderType.MARKET, 0, quantity
         );
     }
 
-    // Called by the matching engine
-    void fill(long quantity) {
+    // Reconstruct an order from persisted database state.
+    public static Order restore(
+            String orderId,
+            String symbol,
+            Side side,
+            OrderType type,
+            long priceTicks,
+            long originalQuantity,
+            long remainingQuantity,
+            OrderStatus status,
+            long sequence
+    ) {
 
-        if (quantity <= 0 || quantity > remainingQuantity) {
+        Order order = new Order(
+                orderId,
+                symbol,
+                side,
+                type,
+                priceTicks,
+                originalQuantity
+        );
+
+        if (remainingQuantity < 0
+                || remainingQuantity > originalQuantity) {
             throw new IllegalArgumentException(
-                    "Invalid fill quantity"
+                    "Invalid persisted remaining quantity"
             );
         }
 
-        if (!status.isActive()) {
-            throw new IllegalStateException(
-                    "Order is not active"
+        if (status == null || sequence <= 0) {
+            throw new IllegalArgumentException(
+                    "Invalid persisted order state"
             );
+        }
+
+        if (status == OrderStatus.FILLED && remainingQuantity != 0) {
+            throw new IllegalArgumentException(
+                    "Filled order cannot have remaining quantity"
+            );
+        }
+
+        if (status.isActive() && remainingQuantity == 0) {
+            throw new IllegalArgumentException(
+                    "Active order must have remaining quantity"
+            );
+        }
+
+        order.restoreState(remainingQuantity, status, sequence);
+
+        return order;
+    }
+
+    void fill(long quantity) {
+
+        if (quantity <= 0 || quantity > remainingQuantity) {
+            throw new IllegalArgumentException("Invalid fill quantity");
+        }
+
+        if (!status.isActive()) {
+            throw new IllegalStateException("Order is not active");
         }
 
         remainingQuantity -= quantity;
 
-        if (remainingQuantity == 0) {
-            status = OrderStatus.FILLED;
-        } else {
-            status = OrderStatus.PARTIALLY_FILLED;
-        }
+        status = remainingQuantity == 0
+                ? OrderStatus.FILLED
+                : OrderStatus.PARTIALLY_FILLED;
     }
 
-    // Cancel an active order
     void cancel() {
 
         if (!status.isActive()) {
@@ -144,13 +160,13 @@ public final class Order {
             );
         }
 
-        if (getFilledQuantity()>0)
-            status=OrderStatus.PARTIALLY_FILLED_CANCELLED;
-        else
+        if (getFilledQuantity() > 0) {
+            status = OrderStatus.PARTIALLY_FILLED_CANCELLED;
+        } else {
             status = OrderStatus.CANCELLED;
+        }
     }
 
-    // Assign time-priority sequence
     void assignSequence(long sequence) {
 
         if (sequence <= 0 || this.sequence != 0) {
@@ -162,7 +178,28 @@ public final class Order {
         this.sequence = sequence;
     }
 
-    // Getters
+    void restoreState(
+            long remainingQuantity,
+            OrderStatus status,
+            long sequence
+    ) {
+
+        if (remainingQuantity < 0
+                || remainingQuantity > originalQuantity) {
+            throw new IllegalArgumentException(
+                    "Invalid remaining quantity"
+            );
+        }
+
+        if (status == null || sequence < 0) {
+            throw new IllegalArgumentException("Invalid order state");
+        }
+
+        this.remainingQuantity = remainingQuantity;
+        this.status = status;
+        this.sequence = sequence;
+    }
+
     public String getOrderId() {
         return orderId;
     }
@@ -199,22 +236,6 @@ public final class Order {
         return sequence;
     }
 
-    //Restore mutable state during engine rollback
-    void restoreState(long remainingQuantity,OrderStatus status,long sequence){
-        if (remainingQuantity<0 || remainingQuantity>originalQuantity) {
-            throw new IllegalArgumentException("Invalid Remaining Quantity");
-        }
-
-        if (status==null||sequence<0){
-            throw new IllegalArgumentException("Invalid order state");
-
-        }
-        this.remainingQuantity=remainingQuantity;
-        this.status=status;
-        this.sequence=sequence;
-    }
-
-    // Derived values
     public long getFilledQuantity() {
         return originalQuantity - remainingQuantity;
     }
@@ -237,5 +258,4 @@ public final class Order {
                 ", sequence=" + sequence +
                 '}';
     }
-
 }

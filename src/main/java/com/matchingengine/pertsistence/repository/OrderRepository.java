@@ -1,9 +1,10 @@
-package com.matchingengine.pertsistence.repository;
 
+package com.matchingengine.pertsistence.repository;
 
 import com.matchingengine.pertsistence.OrderEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface OrderRepository
@@ -17,5 +18,9 @@ public interface OrderRepository
     boolean existsBySymbolAndOrderId(
             String symbol,
             String orderId
+    );
+
+    List<OrderEntity> findBySymbolOrderBySequenceAscCreatedAtAscIdAsc(
+            String symbol
     );
 }

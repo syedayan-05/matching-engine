@@ -9,6 +9,8 @@ import com.matchingengine.engine.BookSnapshot;
 import com.matchingengine.engine.MatchResult;
 import com.matchingengine.engine.MatchingEngine;
 import com.matchingengine.engine.Order;
+import com.matchingengine.engine.OrderStatus;
+import com.matchingengine.engine.OrderType;
 import com.matchingengine.engine.Trade;
 
 import com.matchingengine.pertsistence.OrderEntity;
@@ -22,11 +24,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -51,12 +56,11 @@ public class OrderService {
             TradeRepository tradeRepository,
             ObjectMapper objectMapper,
             OutboxEventRepository outboxEventRepository
-
     ) {
         this.orderRepository = orderRepository;
         this.tradeRepository = tradeRepository;
         this.outboxEventRepository = outboxEventRepository;
-        this.objectMapper=objectMapper;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -92,14 +96,19 @@ public class OrderService {
                     OrderEntity incomingEntity = OrderEntity.from(order);
                     orderRepository.save(incomingEntity);
 
-                    saveOutboxEvent("ORDER",order.getOrderId(),"ORDER-SUBMITTED",Map.of(
-                            "orderId", order.getOrderId(),
-                            "symbol", order.getSymbol(),
-                            "side", order.getSide(),
-                            "type", order.getType(),
-                            "priceTicks", order.getPriceTicks(),
-                            "quantity", order.getOriginalQuantity()
-                    ));
+                    saveOutboxEvent(
+                            "ORDER",
+                            order.getOrderId(),
+                            "ORDER-SUBMITTED",
+                            Map.of(
+                                    "orderId", order.getOrderId(),
+                                    "symbol", order.getSymbol(),
+                                    "side", order.getSide(),
+                                    "type", order.getType(),
+                                    "priceTicks", order.getPriceTicks(),
+                                    "quantity", order.getOriginalQuantity()
+                            )
+                    );
 
                     Map<String, Long> restingOrderFills =
                             new HashMap<>();
@@ -215,11 +224,8 @@ public class OrderService {
             );
         }
 
-        MatchingEngine engine = engines.get(symbol);
-
-        if (engine == null) {
-            return Optional.empty();
-        }
+        // Recover engine if it has not been loaded yet.
+        MatchingEngine engine = getOrCreateEngine(symbol);
 
         return executeWrite(
                 symbol,
@@ -301,7 +307,6 @@ public class OrderService {
             return action.get();
         }
 
-        // Fallback for direct calls without Spring transaction proxy.
         try {
             return action.get();
 
@@ -316,21 +321,80 @@ public class OrderService {
         }
     }
 
-    private void saveOutboxEvent(String aggregateType,String aggregateId,String eventType,Object payload){
+    private void saveOutboxEvent(
+            String aggregateType,
+            String aggregateId,
+            String eventType,
+            Object payload
+    ) {
+
         try {
             String json = objectMapper.writeValueAsString(payload);
-            OutboxEventEntity eventEntity=OutboxEventEntity.create(aggregateType,aggregateId,eventType,json);
+
+            OutboxEventEntity eventEntity =
+                    OutboxEventEntity.create(
+                            aggregateType,
+                            aggregateId,
+                            eventType,
+                            json
+                    );
+
             outboxEventRepository.save(eventEntity);
-        }catch (Exception e){
-            throw new IllegalStateException("Failed to create outbox event",e);
+
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "Failed to create outbox event",
+                    e
+            );
         }
     }
 
-    private MatchingEngine getOrCreateEngine(String symbol){
-        return engines.computeIfAbsent(symbol,key->{
-            long lastTradeSequence = tradeRepository.findMaxTradeSequenceBySymbol(key);
+    // Load database state when creating an engine for the first time.
+    private MatchingEngine getOrCreateEngine(String symbol) {
 
-            return new MatchingEngine(key,lastTradeSequence);
+        return engines.computeIfAbsent(symbol, key -> {
+
+            List<OrderEntity> persistedOrders =
+                    orderRepository
+                            .findBySymbolOrderBySequenceAscCreatedAtAscIdAsc(
+                                    key
+                            );
+
+            Set<String> acceptedOrderIds = persistedOrders.stream()
+                    .map(OrderEntity::getOrderId)
+                    .collect(java.util.stream.Collectors.toSet());
+
+            long lastOrderSequence = persistedOrders.stream()
+                    .mapToLong(OrderEntity::getSequence)
+                    .max()
+                    .orElse(0L);
+
+            List<Order> restoredRestingOrders = persistedOrders.stream()
+                    .filter(entity -> entity.getStatus().isActive())
+                    .filter(entity -> entity.getRemainingQuantity() > 0)
+                    .map(entity -> {
+
+                        if (entity.getType() != OrderType.LIMIT) {
+                            throw new IllegalStateException(
+                                    "Active MARKET order found during recovery: "
+                                            + entity.getOrderId()
+                            );
+                        }
+
+                        return entity.toOrder();
+                    })
+                    .toList();
+
+            long lastTradeSequence =
+                    tradeRepository.findMaxTradeSequenceBySymbol(key);
+
+            return new MatchingEngine(
+                    key,
+                    lastOrderSequence,
+                    lastTradeSequence,
+                    restoredRestingOrders,
+                    acceptedOrderIds
+            );
         });
     }
 

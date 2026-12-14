@@ -6,9 +6,11 @@ import com.matchingengine.api.dto.OrderResponse;
 import com.matchingengine.engine.*;
 import com.matchingengine.pertsistence.OrderEntity;
 import com.matchingengine.pertsistence.repository.OrderRepository;
+import com.matchingengine.pertsistence.repository.OutboxEventRepository;
 import com.matchingengine.pertsistence.repository.TradeRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.Optional;
 
@@ -23,15 +25,29 @@ class OrderServiceTest {
     private TradeRepository tradeRepository;
     private OrderService orderService;
     private BookSnapshot bookSnapshot;
+    private ObjectMapper objectMapper;
+    private OutboxEventRepository outboxEventRepository;
 
     @BeforeEach
     void setUp() {
+
         orderRepository = mock(OrderRepository.class);
         tradeRepository = mock(TradeRepository.class);
+        objectMapper = mock(ObjectMapper.class);
+        outboxEventRepository = mock(OutboxEventRepository.class);
+
+        try {
+            when(objectMapper.writeValueAsString(any()))
+                    .thenReturn("{}");
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
 
         orderService = new OrderService(
                 orderRepository,
-                tradeRepository
+                tradeRepository,
+                objectMapper,
+                outboxEventRepository
         );
     }
 

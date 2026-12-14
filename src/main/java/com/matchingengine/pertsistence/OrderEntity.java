@@ -1,3 +1,4 @@
+
 package com.matchingengine.pertsistence;
 
 import com.matchingengine.engine.Order;
@@ -62,6 +63,7 @@ public class OrderEntity {
     }
 
     public static OrderEntity from(Order order) {
+
         OrderEntity entity = new OrderEntity();
 
         entity.orderId = order.getOrderId();
@@ -77,9 +79,27 @@ public class OrderEntity {
         return entity;
     }
 
+    // Convert persisted entity into engine order.
+    public Order toOrder() {
+
+        return Order.restore(
+                orderId,
+                symbol,
+                side,
+                type,
+                priceTicks,
+                originalQuantity,
+                remainingQuantity,
+                status,
+                sequence
+        );
+    }
+
     @PrePersist
     protected void onCreate() {
+
         Instant now = Instant.now();
+
         createdAt = now;
         updatedAt = now;
     }
@@ -90,6 +110,7 @@ public class OrderEntity {
     }
 
     public void applyFill(long quantity) {
+
         if (quantity <= 0 || quantity > remainingQuantity) {
             throw new IllegalArgumentException("Invalid fill quantity");
         }
@@ -109,12 +130,40 @@ public class OrderEntity {
         return symbol;
     }
 
+    public Side getSide() {
+        return side;
+    }
+
+    public OrderType getType() {
+        return type;
+    }
+
+    public long getPriceTicks() {
+        return priceTicks;
+    }
+
+    public long getOriginalQuantity() {
+        return originalQuantity;
+    }
+
     public long getRemainingQuantity() {
         return remainingQuantity;
     }
 
     public OrderStatus getStatus() {
         return status;
+    }
+
+    public long getSequence() {
+        return sequence;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Long getId() {
+        return id;
     }
 
     public void setStatus(OrderStatus status) {
